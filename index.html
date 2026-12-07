@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AuraDrop — Partage Fluide & Admin</title>
+  <!-- Bibliothèques officielles pour PeerJS (WebRTC) et QRCode -->
+  <script src="https://unpkg.com"></script>
+  <script src="https://cloudflare.com"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      background: #050508;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      height: 100dvh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    /* Fond fluide animé plein écran façon HomePod */
+    .fluid-container {
+      position: fixed;
+      inset: -25%;
+      filter: blur(75px) saturate(185%);
+      opacity: 0.78;
+      transition: opacity 0.8s ease, transform 0.8s ease;
+      z-index: 0;
+    }
+
+    body.active .fluid-container {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      mix-blend-mode: screen;
+      animation: float 12s infinite ease-in-out alternate;
+    }
+
+    body.active .orb { animation-duration: 4.5s; }
+
+    .orb-1 {
+      width: 65vmax; height: 65vmax;
+      background: radial-gradient(circle, #00f0ff 0%, transparent 70%);
+      top: 5%; left: 10%;
+    }
+    .orb-2 {
+      width: 70vmax; height: 70vmax;
+      background: radial-gradient(circle, #ff007a 0%, transparent 70%);
+      bottom: 0%; right: 5%;
+      animation-delay: -3s;
+    }
+    .orb-3 {
+      width: 60vmax; height: 60vmax;
+      background: radial-gradient(circle, #7000ff 0%, transparent 70%);
+      top: 25%; right: 20%;
+      animation-delay: -6s;
+    }
+    .orb-4 {
+      width: 55vmax; height: 55vmax;
+      background: radial-gradient(circle, #ff7b00 0%, transparent 70%);
+      bottom: 15%; left: 15%;
+      animation-delay: -9s;
+    }
+
+    @keyframes float {
+      0%   { transform: translate(0, 0) scale(1) rotate(0deg); }
+      50%  { transform: translate(10vw, -8vh) scale(1.18) rotate(180deg); }
+      100% { transform: translate(-8vw, 10vh) scale(0.92) rotate(360deg); }
+    }
+
+    .noise {
+      position: fixed;
+      inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://w3.org id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E");
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Barre de navigation supérieure (Recevoir / Envoyer) */
+    .top-nav {
+      position: fixed;
+      top: 24px;
+      z-index: 10;
+      display: flex;
+      gap: 6px;
+      padding: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .nav-btn {
+      padding: 9px 20px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.3s ease;
+    }
+
+    .nav-btn.active {
+      background: rgba(255, 255, 255, 0.22);
+      color: #fff;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+    }
+
+    /* Conteneur principal */
+    .view-section {
+      position: relative;
+      z-index: 2;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 20px;
+      padding: 20px;
+      width: 100%;
+      max-width: 380px;
+    }
+
+    .view-section.active {
+      display: flex;
+      animation: fadeIn 0.4s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Orbe central */
+    .orb-ring {
+      width: 240px;
+      height: 240px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 0 60px rgba(0, 0, 0, 0.45), inset 0 0 30px rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow: hidden;
+    }
+
+    .orb-ring:active { transform: scale(0.95); }
+
+    #qrcode {
+      display: none;
+      padding: 14px;
+      background: rgba(255, 255, 255, 0.95);
+      border-radius: 22px;
+      box-shadow: 0 0 30px rgba(255, 255, 255, 0.4);
+    }
+
+    #qrcode img, #qrcode canvas {
+      display: block;
+      width: 135px !important;
+      height: 135px !important;
+    }
+
+    .icon-symbol {
+      font-size: 2.5rem;
+      font-weight: 300;
+      opacity: 0.92;
+    }
+
+    h1 {
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      text-shadow: 0 2px 15px rgba(0,0,0,0.5);
+      word-break: break-word;
+    }
+
+    p {
+      font-size: 0.95rem;
+      color: rgba(255, 255, 255, 0.8);
+      line-height: 1.4;
+    }
+
+    /* Carte glassmorphism pour mot de passe et code manuel */
+    .glass-card {
+      width: 100%;
+      padding: 26px 22px;
+      border-radius: 28px;
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .glass-input {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(0, 0, 0, 0.35);
+      color: #fff;
+      font-size: 1rem;
+      text-align: center;
+      outline: none;
+    }
+
+    .glass-input::placeholder { color: rgba(255, 255, 255, 0.45); }
+
+    .btn-primary {
+      padding: 13px 22px;
+      border-radius: 14px;
+      border: none;
+      background: #fff;
+      color: #050508;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+
+    .btn-primary:active { opacity: 0.85; }
+
+    .btn-secondary {
+      padding: 11px 20px;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.3);
+      background: rgba(255,255,255,0.14);
+      backdrop-filter: blur(15px);
+      color: #fff;
+      font-size: 0.88rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .badge-code {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      font-family: monospace;
+      font-size: 1.05rem;
+      letter-spacing: 2px;
+    }
+
+    .error-msg {
+      color: #ff6b8b;
+      font-size: 0.85rem;
+      min-height: 18px;
+    }
+
+    input[type="file"] { display: none; }
+  </style>
+</head>
+<body>
+
+  <!-- Arrière-plan fluide -->
+  <div class="fluid-container">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="orb orb-4"></div>
+  </div>
+  <div class="noise"></div>
+
+  <!-- Navigation entre Recevoir et Envoyer -->
+  <nav class="top-nav">
+    <button class="nav-btn active" id="tabReceive">Recevoir</button>
+    <button class="nav-btn" id="tabSend">Envoyer (Admin)</button>
+  </nav>
+
+  <!-- PAGE 1 : RECEVOIR UN FICHIER -->
+  <section class="view-section active" id="viewReceive">
+    <div class="orb-ring" id="receiveOrb">
+      <span class="icon-symbol" id="receiveIcon">↓</span>
+    </div>
+    <div>
+      <h1 id="receiveTitle">Prêt à recevoir</h1>
+      <p id="receiveSubtitle">Scannez le QR code affiché sur l'écran de l'émetteur ou entrez son code ci-dessous</p>
+    </div>
+
+    <div class="glass-card" id="manualCodeBox">
+      <input type="text" class="glass-input" id="manualIdInput" placeholder="Code de l'onde (ex: AURA-4821)" />
+      <button class="btn-primary" id="connectManualBtn">Rejoindre l'onde</button>
+    </div>
+  </section>
+
+  <!-- PAGE 2 : CONNEXION ADMIN (MOT DE PASSE) -->
+  <section class="view-section" id="viewAdminLogin">
+    <div class="glass-card">
+      <h1>Accès Administrateur</h1>
+      <p>Entrez le mot de passe pour diffuser un fichier sur l'onde.</p>
+      <input type="password" class="glass-input" id="adminPassInput" placeholder="Mot de passe admin" />
+      <div class="error-msg" id="loginError"></div>
+      <button class="btn-primary" id="adminLoginBtn">Déverrouiller l'envoi</button>
+    </div>
+  </section>
+
+  <!-- PAGE 3 : ENVOYER UN FICHIER (MODE ADMIN DÉVERROUILLÉ) -->
+  <section class="view-section" id="viewSend">
+    <label class="orb-ring" id="sendOrb">
+      <input type="file" id="fileInput" />
+      <span class="icon-symbol" id="sendIcon">+</span>
+      <div id="qrcode"></div>
+    </label>
+
+    <div>
+      <h1 id="sendTitle">Choisir un fichier</h1>
+      <p id="sendSubtitle">Touchez l'orbe pour sélectionner le fichier à partager</p>
+    </div>
+
+    <div id="shareControls" style="display: none; flex-direction: column; gap: 10px; align-items: center;">
+      <div class="badge-code" id="shortCodeDisplay"></div>
+      <div style="display: flex; gap: 8px;">
+        <button class="btn-secondary" id="copyLinkBtn">Copier le lien</button>
+        <button class="btn-secondary" id="changeFileBtn">Autre fichier</button>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    // ==========================================
+    // CONFIGURATION : MODIFIEZ VOTRE MOT DE PASSE ICI
+    // ==========================================
+    const ADMIN_PASSWORD = "admin1234";
+
